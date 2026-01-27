@@ -1,0 +1,77 @@
+stages:
+  - build
+  - package
+  - release
+
+variables:
+  APP_NAME: "AudioRouter"
+  DOTNET_VERSION: "8.0"
+
+build:
+  stage: build
+  tags:
+    - windows
+  script:
+    - dotnet restore AudioRouter/AudioRouter.csproj
+    - dotnet publish AudioRouter/AudioRouter.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish
+  artifacts:
+    paths:
+      - publish/
+    expire_in: 1 week
+
+package:
+  stage: package
+  tags:
+    - windows
+  dependencies:
+    - build
+  script:
+    - |
+      if (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe") {
+        & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer.iss
+      } elseif (Test-Path "C:\Program Files\Inno Setup 6\ISCC.exe") {
+        & "C:\Program Files\Inno Setup 6\ISCC.exe" installer.iss
+      } else {
+        Write-Host "Inno Setup not found. Creating portable zip instead."
+        Compress-Archive -Path publish/* -DestinationPath "AudioRouter-portable-win-x64.zip"
+      }
+  artifacts:
+    paths:
+      - installer-output/
+      - "*.zip"
+    expire_in: 1 week
+
+release:
+  stage: release
+  tags:
+    - windows
+  dependencies:
+    - build
+    - package
+  rules:
+    - if: $CI_COMMIT_TAG
+  script:
+    - |
+      if (-not (Test-Path "AudioRouter-portable-win-x64.zip")) {
+        Compress-Archive -Path publish/* -DestinationPath "AudioRouter-$CI_COMMIT_TAG-portable-win-x64.zip"
+      } else {
+        Rename-Item "AudioRouter-portable-win-x64.zip" "AudioRouter-$CI_COMMIT_TAG-portable-win-x64.zip"
+      }
+    - |
+      if (Test-Path "installer-output/AudioRouter-Setup.exe") {
+        Copy-Item "installer-output/AudioRouter-Setup.exe" "AudioRouter-$CI_COMMIT_TAG-Setup.exe"
+      }
+  artifacts:
+    paths:
+      - "AudioRouter-$CI_COMMIT_TAG-*.zip"
+      - "AudioRouter-$CI_COMMIT_TAG-*.exe"
+    expire_in: never
+  release:
+    tag_name: $CI_COMMIT_TAG
+    description: "Release $CI_COMMIT_TAG"
+    assets:
+      links:
+        - name: "AudioRouter-$CI_COMMIT_TAG-Setup.exe"
+          url: "${CI_PROJECT_URL}/-/jobs/${CI_JOB_ID}/artifacts/file/AudioRouter-${CI_COMMIT_TAG}-Setup.exe"
+        - name: "AudioRouter-$CI_COMMIT_TAG-portable-win-x64.zip"
+          url: "${CI_PROJECT_URL}/-/jobs/${CI_JOB_ID}/artifacts/file/AudioRouter-${CI_COMMIT_TAG}-portable-win-x64.zip"

@@ -5,19 +5,68 @@ using AudioRouter.Models;
 namespace AudioRouter.Services;
 
 /// <summary>
-/// Manages audio routing from a source device to multiple destination devices
+/// Manages audio routing from multiple source devices to multiple destination devices
 /// </summary>
 public class AudioRouterService : IDisposable
 {
     private readonly AudioDeviceService _deviceService;
-    private readonly AudioCaptureService _captureService;
+    private readonly Dictionary<string, SourceCapture> _sources = new();
     private readonly Dictionary<string, OutputRoute> _routes = new();
+    private readonly object _sourceLock = new();
     private readonly object _routeLock = new();
+    private AudioMixer? _mixer;
     private bool _disposed;
     private bool _isRouting;
+    
+    // Volume providers - set by ViewModel
+    private Func<string, float>? _sourceVolumeProvider;
+    private float _masterVolume = 1.0f;
+    
+    // Latency settings
+    private LatencyMode _latencyMode = LatencyMode.Medium;
+    private int _outputLatencyMs = 50;
+    private int _bufferMs = 500;
+    
+    // Aggregated stats
+    private int _totalCallbacks;
+    private long _totalBytes;
+    private int _nonSilentCallbacks;
 
     public bool IsRouting => _isRouting;
-    public AudioDevice? SourceDevice { get; private set; }
+    public int CaptureCallbackCount => _totalCallbacks;
+    public long CaptureBytesReceived => _totalBytes;
+    public int NonSilentCallbacks => _nonSilentCallbacks;
+    
+    /// <summary>
+    /// Master output volume (0.0 to 1.0)
+    /// </summary>
+    public float MasterVolume
+    {
+        get => _masterVolume;
+        set
+        {
+            _masterVolume = Math.Clamp(value, 0f, 1f);
+            if (_mixer != null)
+                _mixer.MasterVolume = _masterVolume;
+        }
+    }
+
+    /// <summary>
+    /// Latency mode - can only be changed when not routing
+    /// </summary>
+    public LatencyMode LatencyMode
+    {
+        get => _latencyMode;
+        set
+        {
+            if (_isRouting)
+                throw new InvalidOperationException("Cannot change latency while routing is active");
+            _latencyMode = value;
+            var settings = LatencySettings.GetSettings(value);
+            _outputLatencyMs = settings.outputLatencyMs;
+            _bufferMs = settings.bufferMs;
+        }
+    }
 
     public event EventHandler<OutputRouteEventArgs>? RouteAdded;
     public event EventHandler<OutputRouteEventArgs>? RouteRemoved;
@@ -30,21 +79,77 @@ public class AudioRouterService : IDisposable
     public AudioRouterService(AudioDeviceService deviceService)
     {
         _deviceService = deviceService;
-        _captureService = new AudioCaptureService();
-        _captureService.PeakLevelChanged += (s, level) => SourceLevelChanged?.Invoke(this, level);
-        _captureService.CaptureStopped += OnCaptureStopped;
-        _captureService.CaptureError += (s, ex) => RoutingError?.Invoke(this, ex);
     }
 
     /// <summary>
-    /// Sets the source device to capture audio from
+    /// Sets a callback to get the volume for a source device by its ID
     /// </summary>
-    public void SetSourceDevice(AudioDevice device)
+    public void SetSourceVolumeProvider(Func<string, float> volumeProvider)
+    {
+        _sourceVolumeProvider = volumeProvider;
+    }
+
+    /// <summary>
+    /// Adds a source device to capture audio from
+    /// </summary>
+    public void AddSource(AudioDevice device)
     {
         if (_isRouting)
-            throw new InvalidOperationException("Cannot change source device while routing is active.");
+            throw new InvalidOperationException("Cannot add source while routing is active.");
 
-        SourceDevice = device;
+        lock (_sourceLock)
+        {
+            if (_sources.ContainsKey(device.Id))
+                return;
+
+            var capture = new SourceCapture
+            {
+                Device = device,
+                CaptureService = new AudioCaptureService()
+            };
+            
+            _sources[device.Id] = capture;
+        }
+    }
+
+    /// <summary>
+    /// Removes a source device
+    /// </summary>
+    public void RemoveSource(AudioDevice device)
+    {
+        if (_isRouting)
+            throw new InvalidOperationException("Cannot remove source while routing is active.");
+
+        lock (_sourceLock)
+        {
+            if (_sources.TryGetValue(device.Id, out var source))
+            {
+                source.CaptureService.Dispose();
+                _sources.Remove(device.Id);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Checks if a device is currently a source
+    /// </summary>
+    public bool IsSource(string deviceId)
+    {
+        lock (_sourceLock)
+        {
+            return _sources.ContainsKey(deviceId);
+        }
+    }
+
+    /// <summary>
+    /// Gets all current source devices
+    /// </summary>
+    public IEnumerable<AudioDevice> GetSources()
+    {
+        lock (_sourceLock)
+        {
+            return _sources.Values.Select(s => s.Device).ToList();
+        }
     }
 
     /// <summary>
@@ -53,25 +158,91 @@ public class AudioRouterService : IDisposable
     public void StartRouting()
     {
         if (_isRouting) return;
-        if (SourceDevice?.MMDevice == null)
-            throw new InvalidOperationException("Source device not set.");
+
+        lock (_sourceLock)
+        {
+            if (_sources.Count == 0)
+                throw new InvalidOperationException("No source devices configured.");
+        }
+
+        lock (_routeLock)
+        {
+            if (_routes.Count == 0)
+                throw new InvalidOperationException("No destination devices configured.");
+        }
 
         try
         {
-            // Initialize capture
-            _captureService.Initialize(SourceDevice.MMDevice);
+            _totalCallbacks = 0;
+            _totalBytes = 0;
+            _nonSilentCallbacks = 0;
+
+            // Initialize all capture services
+            WaveFormat? commonFormat = null;
+            lock (_sourceLock)
+            {
+                foreach (var source in _sources.Values)
+                {
+                    if (source.Device.MMDevice == null)
+                        throw new InvalidOperationException($"Source device {source.Device.FriendlyName} not available.");
+
+                    source.CaptureService.Initialize(source.Device.MMDevice, source.Device.IsInputDevice, _bufferMs);
+                    
+                    source.CaptureService.PeakLevelChanged += OnSourcePeakLevel;
+                    
+                    // Use first capture format as the common format
+                    if (commonFormat == null && source.CaptureService.CaptureFormat != null)
+                    {
+                        commonFormat = source.CaptureService.CaptureFormat;
+                    }
+                }
+            }
+
+            if (commonFormat == null)
+                throw new InvalidOperationException("Could not determine audio format.");
+
+            // Create mixer with master volume
+            _mixer = new AudioMixer(commonFormat);
+            _mixer.MasterVolume = _masterVolume;
             
-            // Start all routes
+            lock (_sourceLock)
+            {
+                foreach (var source in _sources.Values)
+                {
+                    var deviceId = source.Device.Id;
+                    // Create a closure that captures the deviceId and calls the volume provider
+                    Func<float> volumeFunc = () => _sourceVolumeProvider?.Invoke(deviceId) ?? 1.0f;
+                    _mixer.AddInput(source.CaptureService, deviceId, volumeFunc);
+                }
+            }
+
+            // Start all routes with the mixer as the source
+            int routesStarted = 0;
             lock (_routeLock)
             {
                 foreach (var route in _routes.Values)
                 {
-                    StartRoute(route);
+                    StartRoute(route, _mixer);
+                    if (route.Output != null)
+                        routesStarted++;
                 }
             }
 
-            // Start capture
-            _captureService.Start();
+            if (routesStarted == 0)
+            {
+                StopRouting();
+                throw new InvalidOperationException("Failed to start any output routes.");
+            }
+
+            // Start all captures
+            lock (_sourceLock)
+            {
+                foreach (var source in _sources.Values)
+                {
+                    source.CaptureService.Start();
+                }
+            }
+
             _isRouting = true;
             RoutingStarted?.Invoke(this, EventArgs.Empty);
         }
@@ -88,19 +259,61 @@ public class AudioRouterService : IDisposable
     /// </summary>
     public void StopRouting()
     {
-        if (!_isRouting) return;
+        if (!_isRouting && _mixer == null) return;
+
+        // Mark as not routing first to prevent callbacks from blocking
+        _isRouting = false;
+
+        // Copy lists to avoid holding locks during stop operations
+        List<OutputRoute> routesToStop;
+        List<SourceCapture> sourcesToStop;
 
         lock (_routeLock)
         {
-            foreach (var route in _routes.Values)
-            {
-                StopRoute(route);
-            }
+            routesToStop = _routes.Values.ToList();
         }
 
-        _captureService.Stop();
-        _isRouting = false;
+        lock (_sourceLock)
+        {
+            sourcesToStop = _sources.Values.ToList();
+        }
+
+        foreach (var route in routesToStop)
+        {
+            StopRoute(route);
+        }
+
+        foreach (var source in sourcesToStop)
+        {
+            source.CaptureService.PeakLevelChanged -= OnSourcePeakLevel;
+            try
+            {
+                source.CaptureService.Stop();
+            }
+            catch { }
+        }
+
+        _mixer?.Dispose();
+        _mixer = null;
+
         RoutingStopped?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void OnSourcePeakLevel(object? sender, float level)
+    {
+        if (!_isRouting) return;
+        
+        List<SourceCapture>? sourceSnapshot = null;
+        lock (_sourceLock)
+        {
+            sourceSnapshot = _sources.Values.ToList();
+        }
+        
+        _totalCallbacks = sourceSnapshot.Sum(s => s.CaptureService.CallbackCount);
+        _totalBytes = sourceSnapshot.Sum(s => s.CaptureService.TotalBytesReceived);
+        _nonSilentCallbacks = sourceSnapshot.Sum(s => s.CaptureService.NonSilentCallbacks);
+        
+        SourceLevelChanged?.Invoke(this, level);
     }
 
     /// <summary>
@@ -108,8 +321,11 @@ public class AudioRouterService : IDisposable
     /// </summary>
     public void AddDestination(AudioDevice device)
     {
-        if (device.Id == SourceDevice?.Id)
-            throw new InvalidOperationException("Cannot route audio to the source device.");
+        lock (_sourceLock)
+        {
+            if (_sources.ContainsKey(device.Id))
+                throw new InvalidOperationException("Cannot route audio to a source device.");
+        }
 
         lock (_routeLock)
         {
@@ -124,9 +340,9 @@ public class AudioRouterService : IDisposable
 
             _routes[device.Id] = route;
 
-            if (_isRouting)
+            if (_isRouting && _mixer != null)
             {
-                StartRoute(route);
+                StartRoute(route, _mixer);
             }
 
             RouteAdded?.Invoke(this, new OutputRouteEventArgs(device));
@@ -171,21 +387,22 @@ public class AudioRouterService : IDisposable
         }
     }
 
-    private void StartRoute(OutputRoute route)
+    private void StartRoute(OutputRoute route, IWaveProvider source)
     {
-        if (route.Output != null || _captureService.Buffer == null || route.Device.MMDevice == null)
+        if (route.Output != null)
             return;
+        
+        if (route.Device.MMDevice == null)
+        {
+            RoutingError?.Invoke(this, new Exception($"Cannot start route to {route.Device.FriendlyName}: device not available"));
+            return;
+        }
 
         try
         {
-            // Create a reader from the shared buffer
-            route.Reader = _captureService.Buffer.CreateReader();
+            route.Output = new WasapiOut(route.Device.MMDevice, AudioClientShareMode.Shared, true, _outputLatencyMs);
             
-            // Create output for this device
-            route.Output = new WasapiOut(route.Device.MMDevice, AudioClientShareMode.Shared, true, 100);
-            
-            // Create a volume sample provider for level monitoring
-            var volumeProvider = new VolumeMeteringProvider(route.Reader);
+            var volumeProvider = new VolumeMeteringProvider(source);
             volumeProvider.PeakLevelChanged += (s, level) => 
                 OutputLevelChanged?.Invoke(this, new OutputRouteLevelEventArgs(route.Device, level));
             route.VolumeProvider = volumeProvider;
@@ -202,34 +419,26 @@ public class AudioRouterService : IDisposable
 
     private void StopRoute(OutputRoute route)
     {
-        try
-        {
-            route.Output?.Stop();
-            route.Output?.Dispose();
-        }
-        catch { }
-
-        route.Reader?.Dispose();
+        var outputToDispose = route.Output;
         route.Output = null;
-        route.Reader = null;
         route.VolumeProvider = null;
-    }
-
-    private void OnCaptureStopped(object? sender, EventArgs e)
-    {
-        if (_isRouting)
+        
+        if (outputToDispose != null)
         {
-            _isRouting = false;
-            
-            lock (_routeLock)
+            Task.Run(() =>
             {
-                foreach (var route in _routes.Values)
+                try
                 {
-                    StopRoute(route);
+                    outputToDispose.Stop();
                 }
-            }
-            
-            RoutingStopped?.Invoke(this, EventArgs.Empty);
+                catch { }
+                
+                try
+                {
+                    outputToDispose.Dispose();
+                }
+                catch { }
+            });
         }
     }
 
@@ -239,7 +448,15 @@ public class AudioRouterService : IDisposable
         _disposed = true;
 
         StopRouting();
-        _captureService.Dispose();
+        
+        lock (_sourceLock)
+        {
+            foreach (var source in _sources.Values)
+            {
+                source.CaptureService.Dispose();
+            }
+            _sources.Clear();
+        }
 
         lock (_routeLock)
         {
@@ -249,12 +466,17 @@ public class AudioRouterService : IDisposable
         GC.SuppressFinalize(this);
     }
 
+    private class SourceCapture
+    {
+        public AudioDevice Device { get; init; } = null!;
+        public AudioCaptureService CaptureService { get; init; } = null!;
+    }
+
     private class OutputRoute
     {
         public AudioDevice Device { get; init; } = null!;
         public bool IsEnabled { get; set; }
         public WasapiOut? Output { get; set; }
-        public BufferReader? Reader { get; set; }
         public VolumeMeteringProvider? VolumeProvider { get; set; }
     }
 }

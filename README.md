@@ -1,74 +1,97 @@
 # Audio Router
 
-A Windows application that routes audio from one output device to multiple other output devices simultaneously. This allows you to play the same audio through multiple speakers, headphones, or other audio outputs at the same time.
+A Windows application that routes audio from one or multiple source devices to multiple output devices simultaneously. This allows you to play the same audio through multiple speakers, headphones, or other audio outputs at the same time.
 
-## Features
+## Installation
 
-- **WASAPI Loopback Capture**: Captures audio from any Windows output device using low-latency WASAPI
-- **Multi-Output Routing**: Route captured audio to multiple destination devices simultaneously
-- **Real-time Level Meters**: Visual feedback showing audio levels for source and all destinations
-- **Device Hot-plug Support**: Automatically detects when audio devices are connected or disconnected
-- **Modern UI**: Clean Material Design interface with dark theme
+### Option 1: Installer (Recommended)
+Download `AudioRouter-Setup.exe` from the [Releases](../../releases) page and run it.
+
+### Option 2: Portable
+Download `AudioRouter-portable-win-x64.zip` from the [Releases](../../releases) page and extract it.
 
 ## Requirements
 
-- Windows 10/11
-- .NET 8.0 Runtime
+- Windows 10/11 (64-bit)
+- No additional runtime required (self-contained)
 
 ## How It Works
 
-1. **Select Source Device**: Choose which audio output device to capture from (e.g., your default speakers)
-2. **Select Destinations**: Check the devices you want to route the audio to
-3. **Start Routing**: Click "Start Routing" to begin capturing and routing audio
-4. **Stop Routing**: Click "Stop" to end the routing session
+1. **Select Source Devices**: Check the audio devices you want to capture from (left panel)
+2. **Adjust Volumes**: Use the volume sliders to balance your sources
+3. **Select Destinations**: Check the output devices to route audio to (right panel)
+4. **Start Routing**: Click "Start Routing" to begin
+5. **Save Profile**: Save your configuration for quick loading later
 
 ### Technical Details
 
 The application uses:
-- **WASAPI Loopback Capture**: Captures whatever audio is playing on the selected output device
-- **Multi-Consumer Ring Buffer**: A custom circular buffer that allows multiple output devices to read from the same audio stream without interference
+- **WASAPI Loopback Capture**: Captures audio playing on output devices
+- **WASAPI Input Capture**: Captures audio from input devices (microphones, line-in)
+- **Real-time Audio Mixer**: Combines multiple sources with individual volume control
+- **Multi-Consumer Ring Buffer**: Allows multiple outputs to read from the same audio stream
 - **WASAPI Output**: Low-latency audio output to each destination device
 
 ## Building from Source
 
-```bash
+### Development Build
+```powershell
 # Clone the repository
 git clone <repository-url>
 cd audio-router
 
-# Build the project
-dotnet build
-
-# Run the application
+# Build and run
 dotnet run --project AudioRouter
 ```
 
-## Project Structure
+### Release Build
+```powershell
+# Build portable executable
+.\build-release.ps1 -Version 1.0.0 -CreateZip
 
+# Build with installer (requires Inno Setup)
+.\build-release.ps1 -Version 1.0.0 -CreateInstaller
+
+# Build both
+.\build-release.ps1 -Version 1.0.0 -CreateZip -CreateInstaller
 ```
-AudioRouter/
-├── Models/
-│   └── AudioDevice.cs          # Audio device model
-├── Services/
-│   ├── AudioDeviceService.cs   # Device enumeration and monitoring
-│   ├── AudioCaptureService.cs  # WASAPI loopback capture
-│   ├── AudioRouterService.cs   # Multi-output routing management
-│   └── MultiConsumerBuffer.cs  # Thread-safe ring buffer
-├── ViewModels/
-│   ├── MainViewModel.cs        # Main window view model
-│   └── AudioDeviceViewModel.cs # Device item view model
-├── Converters/
-│   └── BoolToVisibilityConverter.cs
-├── App.xaml                    # Application resources and theme
-└── MainWindow.xaml             # Main UI
+
+### Creating Installer Manually
+
+1. Install [Inno Setup 6](https://jrsoftware.org/isdl.php)
+2. Build the release: `dotnet publish AudioRouter -c Release -r win-x64 --self-contained -o publish`
+3. Run Inno Setup Compiler on `installer.iss`
+
+## GitLab CI/CD
+
+The project includes a `.gitlab-ci.yml` for automated builds:
+- **Build Stage**: Compiles the application
+- **Package Stage**: Creates installer and portable zip
+- **Release Stage**: Creates GitLab release on tags
+
+To create a release:
+```bash
+git tag v1.0.0
+git push origin v1.0.0
 ```
+
+## Profiles
+
+Profiles are stored in `%LocalAppData%\AudioRouter\Profiles\` as JSON files.
+
+Each profile saves:
+- Selected source devices
+- Selected destination devices
+- Per-source volume levels
+- Per-source mute states
+- Master volume
 
 ## Limitations
 
-- **Latency**: WASAPI shared mode adds approximately 20-100ms latency depending on buffer size
-- **Exclusive Mode Apps**: Cannot capture audio from applications using WASAPI exclusive mode
-- **DRM Content**: Protected audio content (e.g., some streaming services) may not be capturable
-- **Same Source/Destination**: You cannot route audio back to the same device it's being captured from
+- **Latency**: Approximately 20-100ms depending on system
+- **Exclusive Mode Apps**: Cannot capture audio from apps using WASAPI exclusive mode
+- **DRM Content**: Protected audio content may not be capturable
+- **Same Source/Destination**: Cannot route to the same device being captured ..
 
 ## Dependencies
 

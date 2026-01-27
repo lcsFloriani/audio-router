@@ -50,17 +50,14 @@ public class MultiConsumerBuffer
 
         lock (_writeLock)
         {
-            // Handle wraparound
             int writeIndex = (int)(_writePosition % _bufferSize);
             
             if (writeIndex + count <= _bufferSize)
             {
-                // Simple case: no wraparound needed
                 Buffer.BlockCopy(data, offset, _buffer, writeIndex, count);
             }
             else
             {
-                // Wraparound: write in two parts
                 int firstPart = _bufferSize - writeIndex;
                 int secondPart = count - firstPart;
                 
@@ -70,13 +67,11 @@ public class MultiConsumerBuffer
 
             _writePosition += count;
 
-            // Update oldest data position (data older than buffer size is overwritten)
             if (_writePosition > _bufferSize)
             {
                 _oldestDataPosition = _writePosition - _bufferSize;
             }
 
-            // Update any readers that have fallen behind
             lock (_readers)
             {
                 foreach (var reader in _readers)
@@ -123,7 +118,6 @@ public class MultiConsumerBuffer
             
             if (availableBytes <= 0)
             {
-                // No data available, fill with silence
                 Array.Clear(buffer, offset, count);
                 return count;
             }
@@ -133,12 +127,10 @@ public class MultiConsumerBuffer
 
             if (readIndex + bytesToRead <= _bufferSize)
             {
-                // Simple case: no wraparound
                 Buffer.BlockCopy(_buffer, readIndex, buffer, offset, bytesToRead);
             }
             else
             {
-                // Wraparound: read in two parts
                 int firstPart = _bufferSize - readIndex;
                 int secondPart = bytesToRead - firstPart;
                 
@@ -148,7 +140,6 @@ public class MultiConsumerBuffer
 
             readPosition += bytesToRead;
 
-            // Fill remaining with silence if we didn't have enough data
             if (bytesToRead < count)
             {
                 Array.Clear(buffer, offset + bytesToRead, count - bytesToRead);
@@ -199,7 +190,7 @@ public class BufferReader : IWaveProvider, IDisposable
     internal BufferReader(MultiConsumerBuffer buffer)
     {
         _buffer = buffer;
-        _readPosition = buffer.WritePosition; // Start at current write position
+        _readPosition = buffer.WritePosition;
     }
 
     /// <summary>

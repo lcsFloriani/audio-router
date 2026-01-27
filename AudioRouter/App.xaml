@@ -7,7 +7,7 @@
     <Application.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
-                <materialDesign:BundledTheme BaseTheme="Dark" PrimaryColor="DeepPurple" SecondaryColor="Teal" />
+                <materialDesign:BundledTheme BaseTheme="Light" PrimaryColor="Indigo" SecondaryColor="Purple" />
                 <ResourceDictionary Source="pack://application:,,,/MaterialDesignThemes.Wpf;component/Themes/MaterialDesign3.Defaults.xaml" />
             </ResourceDictionary.MergedDictionaries>
 
@@ -15,20 +15,27 @@
             <converters:BoolToVisibilityConverter x:Key="BoolToVisibilityConverter" />
             <converters:LevelToWidthConverter x:Key="LevelToWidthConverter" />
             <converters:InverseBoolConverter x:Key="InverseBoolConverter" />
+            <converters:BoolToDeviceTypeConverter x:Key="BoolToDeviceTypeConverter" />
+
+            <!-- Custom Light Pink Colors -->
+            <SolidColorBrush x:Key="LightPinkBrush" Color="#F8BBD9" />
+            <SolidColorBrush x:Key="LightPinkDarkBrush" Color="#EC407A" />
+            <SolidColorBrush x:Key="LightPinkLightBrush" Color="#FCE4EC" />
+            <SolidColorBrush x:Key="LightPinkAccentBrush" Color="#F48FB1" />
 
             <!-- Level Meter Style -->
             <Style x:Key="LevelMeterStyle" TargetType="Border">
-                <Setter Property="Height" Value="8" />
-                <Setter Property="CornerRadius" Value="4" />
-                <Setter Property="Background" Value="{DynamicResource MaterialDesign.Brush.Primary}" />
+                <Setter Property="Height" Value="6" />
+                <Setter Property="CornerRadius" Value="3" />
+                <Setter Property="Background" Value="{StaticResource LightPinkDarkBrush}" />
                 <Setter Property="HorizontalAlignment" Value="Left" />
             </Style>
 
             <Style x:Key="LevelMeterBackgroundStyle" TargetType="Border">
-                <Setter Property="Height" Value="8" />
-                <Setter Property="CornerRadius" Value="4" />
-                <Setter Property="Background" Value="{DynamicResource MaterialDesign.Brush.Primary.Light}" />
-                <Setter Property="Opacity" Value="0.3" />
+                <Setter Property="Height" Value="6" />
+                <Setter Property="CornerRadius" Value="3" />
+                <Setter Property="Background" Value="{StaticResource LightPinkBrush}" />
+                <Setter Property="Opacity" Value="0.5" />
             </Style>
         </ResourceDictionary>
     </Application.Resources>
