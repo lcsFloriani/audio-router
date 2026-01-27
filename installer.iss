@@ -2,7 +2,9 @@
 ; Download Inno Setup from: https://jrsoftware.org/isdl.php
 
 #define MyAppName "Audio Router"
-#define MyAppVersion "1.0.0"
+#ifndef MyAppVersion
+  #define MyAppVersion "1.0.0"
+#endif
 #define MyAppPublisher "Audio Router"
 #define MyAppURL "https://github.com/your-repo/audio-router"
 #define MyAppExeName "AudioRouter.exe"
@@ -21,7 +23,7 @@ DefaultGroupName={#MyAppName}
 AllowNoIcons=yes
 ; Output settings
 OutputDir=installer-output
-OutputBaseFilename=AudioRouter-Setup
+OutputBaseFilename=AudioRouter-Setup-{#MyAppVersion}
 ; Compression
 Compression=lzma2/ultra64
 SolidCompression=yes

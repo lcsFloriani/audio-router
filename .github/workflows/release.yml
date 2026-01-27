@@ -83,6 +83,26 @@ jobs:
       run: |
         Compress-Archive -Path ./publish/* -DestinationPath ./AudioRouter-${{ steps.version.outputs.VERSION }}-portable.zip
 
+    - name: Download Inno Setup
+      run: |
+        $innosetupUrl = "https://jrsoftware.org/download.php/is.exe"
+        $innosetupInstaller = "$env:TEMP\innosetup.exe"
+        Invoke-WebRequest -Uri $innosetupUrl -OutFile $innosetupInstaller
+
+    - name: Install Inno Setup
+      run: |
+        $innosetupInstaller = "$env:TEMP\innosetup.exe"
+        Start-Process -FilePath $innosetupInstaller -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" -Wait
+        $env:PATH += ";C:\Program Files (x86)\Inno Setup 6"
+        echo "C:\Program Files (x86)\Inno Setup 6" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+
+    - name: Build installer
+      run: |
+        $version = "${{ steps.version.outputs.VERSION }}"
+        & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" `
+          /DMyAppVersion="$version" `
+          installer.iss
+
     - name: Create Release
       uses: softprops/action-gh-release@v2
       with:
@@ -92,5 +112,6 @@ jobs:
         generate_release_notes: true
         files: |
           ./AudioRouter-${{ steps.version.outputs.VERSION }}-portable.zip
+          ./installer-output/AudioRouter-Setup-${{ steps.version.outputs.VERSION }}.exe
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
