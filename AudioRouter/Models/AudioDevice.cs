@@ -2,9 +2,6 @@ using NAudio.CoreAudioApi;
 
 namespace AudioRouter.Models;
 
-/// <summary>
-/// Represents an audio output device
-/// </summary>
 public class AudioDevice
 {
     public string Id { get; init; } = string.Empty;
@@ -13,8 +10,9 @@ public class AudioDevice
     public bool IsDefault { get; init; }
     public DeviceState State { get; init; }
     public MMDevice? MMDevice { get; init; }
+    public bool IsInputDevice { get; init; }
 
-    public override string ToString() => FriendlyName;
+    public override string ToString() => IsInputDevice ? $"[IN] {FriendlyName}" : $"[OUT] {FriendlyName}";
 
     public override bool Equals(object? obj)
     {

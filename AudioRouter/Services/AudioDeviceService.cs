@@ -15,6 +15,7 @@ public class AudioDeviceService : IMMNotificationClient, IDisposable
     private bool _disposed;
 
     public ObservableCollection<AudioDevice> OutputDevices { get; } = new();
+    public ObservableCollection<AudioDevice> InputDevices { get; } = new();
 
     public event EventHandler? DevicesChanged;
 
@@ -48,22 +49,31 @@ public class AudioDeviceService : IMMNotificationClient, IDisposable
     {
         lock (_lock)
         {
-            var devices = _enumerator.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active);
+            var outputDevices = _enumerator.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active);
+            var inputDevices = _enumerator.EnumerateAudioEndPoints(DataFlow.Capture, DeviceState.Active);
             
-            string? defaultDeviceId = null;
+            string? defaultOutputId = null;
+            string? defaultInputId = null;
             try
             {
-                var defaultDevice = _enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
-                defaultDeviceId = defaultDevice?.ID;
+                var defaultOutput = _enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+                defaultOutputId = defaultOutput?.ID;
+            }
+            catch { }
+            
+            try
+            {
+                var defaultInput = _enumerator.GetDefaultAudioEndpoint(DataFlow.Capture, Role.Multimedia);
+                defaultInputId = defaultInput?.ID;
             }
             catch { }
 
-            // Run on UI thread if needed
             System.Windows.Application.Current?.Dispatcher.Invoke(() =>
             {
                 OutputDevices.Clear();
+                InputDevices.Clear();
 
-                foreach (var device in devices)
+                foreach (var device in outputDevices)
                 {
                     try
                     {
@@ -72,11 +82,34 @@ public class AudioDeviceService : IMMNotificationClient, IDisposable
                             Id = device.ID,
                             FriendlyName = device.FriendlyName,
                             DeviceName = device.DeviceFriendlyName,
-                            IsDefault = device.ID == defaultDeviceId,
+                            IsDefault = device.ID == defaultOutputId,
                             State = device.State,
-                            MMDevice = device
+                            MMDevice = device,
+                            IsInputDevice = false
                         };
                         OutputDevices.Add(audioDevice);
+                    }
+                    catch
+                    {
+                        // Skip devices that fail to enumerate
+                    }
+                }
+
+                foreach (var device in inputDevices)
+                {
+                    try
+                    {
+                        var audioDevice = new AudioDevice
+                        {
+                            Id = device.ID,
+                            FriendlyName = device.FriendlyName,
+                            DeviceName = device.DeviceFriendlyName,
+                            IsDefault = device.ID == defaultInputId,
+                            State = device.State,
+                            MMDevice = device,
+                            IsInputDevice = true
+                        };
+                        InputDevices.Add(audioDevice);
                     }
                     catch
                     {

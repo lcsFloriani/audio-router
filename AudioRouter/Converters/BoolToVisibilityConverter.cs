@@ -8,7 +8,21 @@ public class BoolToVisibilityConverter : IValueConverter
 {
     public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
     {
-        bool boolValue = value is bool b && b;
+        bool boolValue;
+        
+        if (value is bool b)
+        {
+            boolValue = b;
+        }
+        else if (value is int i)
+        {
+            boolValue = i > 0;
+        }
+        else
+        {
+            boolValue = value != null;
+        }
+        
         bool invert = parameter?.ToString() == "Invert";
         
         if (invert) boolValue = !boolValue;
@@ -50,5 +64,19 @@ public class InverseBoolConverter : IValueConverter
     public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture)
     {
         return value is bool b && !b;
+    }
+}
+
+public class BoolToDeviceTypeConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
+    {
+        bool isInput = value is bool b && b;
+        return isInput ? "[IN] " : "[OUT] ";
+    }
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture)
+    {
+        throw new NotImplementedException();
     }
 }

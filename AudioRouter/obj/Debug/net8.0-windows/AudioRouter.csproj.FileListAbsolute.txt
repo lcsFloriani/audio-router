@@ -34,3 +34,4 @@ c:\git\audio-router\AudioRouter\obj\Debug\net8.0-windows\refint\AudioRouter.dll
 c:\git\audio-router\AudioRouter\obj\Debug\net8.0-windows\AudioRouter.pdb
 c:\git\audio-router\AudioRouter\obj\Debug\net8.0-windows\AudioRouter.genruntimeconfig.cache
 c:\git\audio-router\AudioRouter\obj\Debug\net8.0-windows\ref\AudioRouter.dll
+C:\git\audio-router\AudioRouter\obj\Debug\net8.0-windows\AudioRouter.sourcelink.json
