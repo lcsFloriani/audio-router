@@ -63,8 +63,6 @@ dotnet run --project AudioRouter
 3. Run Inno Setup Compiler on `installer.iss`
 
 ## GitLab CI/CD
-
-The project includes a `.gitlab-ci.yml` for automated builds:
 - **Build Stage**: Compiles the application
 - **Package Stage**: Creates installer and portable zip
 - **Release Stage**: Creates GitLab release on tags
